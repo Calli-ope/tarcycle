@@ -208,7 +208,7 @@ function addStationOptions(stations) {
     for (const station of stations) {
       const option = document.createElement("option");
       option.value = station.id;
-      option.textContent = `${station.name} (${station.capacity} bikes)`;
+      option.textContent = station.name;
       select.append(option);
     }
   }
