@@ -25,9 +25,10 @@ from .app import BROUTER_URL, COVERAGE_DIR, STATIONS_FILE, VALHALLA_URL
 from .brouter import BRouterRouter, BRouterUnavailable
 from .gps_layer import load_gps_ways
 from .graph import CYCLEWAY_KEYS, ROOT_DIR, load_graph
-from .models import RoutingPreferences
+from .models import ROUTE_STYLES, RoutingPreferences
 from .router import (
     CROSSING_DELAY_S,
+    SIGNAL_DELAY_S,
     NOT_ROADS,
     ROUGH_SURFACES,
     URBAN_SPEED_KMH,
@@ -270,7 +271,7 @@ class Scorer:
             for place in crossings
         )
         signals = self._signals_passed(metric)
-        seconds += signals * router.preferences.signal_delay_s + unsignalled * CROSSING_DELAY_S
+        seconds += signals * SIGNAL_DELAY_S + unsignalled * CROSSING_DELAY_S
         kilometres = max(length / 1000, 0.001)
         return {
             "length_m": round(length, 1),
@@ -357,12 +358,21 @@ def station_pairs(count: int, seed: int) -> list[tuple]:
 
 
 def comparison_engines(graph: nx.MultiDiGraph, gps_ways) -> dict:
+    """Our router in each route style ("networkx" is the default, quiet), without
+    popularity and shortest, then the other engines."""
+
+    networkx = NetworkXRouter(graph, gps_ways=gps_ways)
+    preferences = networkx.preferences
     return {
-        "networkx": NetworkXRouter(graph, gps_ways=gps_ways),
-        "networkx_no_gps": NetworkXRouter(
-            graph, replace(RoutingPreferences(), popularity_weight=0.0)
+        "networkx": networkx,
+        "networkx_balanced": networkx.with_preferences(
+            preferences.at_strength(ROUTE_STYLES["balanced"])
         ),
-        "shortest": NetworkXRouter(graph, shortest_preferences()),
+        "networkx_direct": networkx.with_preferences(
+            preferences.at_strength(ROUTE_STYLES["direct"])
+        ),
+        "networkx_no_gps": networkx.with_preferences(replace(preferences, popularity_weight=0.0)),
+        "shortest": networkx.with_preferences(shortest_preferences()),
         "valhalla": ValhallaRouter(VALHALLA_URL),
         "brouter_trekking": BRouterRouter(BROUTER_URL, "trekking"),
         "brouter_low_traffic": BRouterRouter(BROUTER_URL, "fastbike-verylowtraffic"),

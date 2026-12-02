@@ -143,8 +143,9 @@ Valhalla and BRouter keep their own profiles.
 python -m backend.evaluate --pairs 100
 ```
 
-Routes random station pairs 1–6 km apart with `networkx`, `networkx_no_gps`,
-`shortest` (all factors neutral), `valhalla` and BRouter's `trekking` and
+Routes random station pairs 1–6 km apart with `networkx` (Quiet, the default),
+`networkx_balanced`, `networkx_direct`, `networkx_no_gps`, `shortest` (all
+factors neutral), `valhalla` and BRouter's `trekking` and
 `fastbike-verylowtraffic` profiles (skipped if a server is not running). Every
 route is matched to the router's graph every 10 m, so all engines are measured the
 same way. Rows go to `data/evaluation/route_quality.csv`, the comparison with paired
@@ -158,17 +159,66 @@ Nixon 2012, from OSM tags). Time uses one speed model for all engines. Means ove
 | Engine | Valid | Detour | Time (min) | Stress | Major road | Unsignalled /km | Signals /km | Rough | Turns /km |
 |---|---|---|---|---|---|---|---|---|---|
 | networkx | 100 % | 1.17 | 16.7 | 3.4 % | 0.3 % | 0.51 | 0.60 | 3.1 % | 3.5 |
+| networkx_balanced | 100 % | 1.08 | 15.7 | 4.0 % | 0.7 % | 0.49 | 0.80 | 2.3 % | 3.2 |
+| networkx_direct | 100 % | 1.03 | 15.4 | 4.5 % | 1.1 % | 0.44 | 0.97 | 3.1 % | 3.2 |
 | networkx_no_gps | 100 % | 1.15 | 16.6 | 2.7 % | 0.3 % | 0.51 | 0.60 | 4.0 % | 3.7 |
 | shortest | 100 % | 1.00 | 15.5 | 26.9 % | 27.1 % | 0.22 | 1.20 | 3.4 % | 2.8 |
 | valhalla | 99 % | 1.10 | 15.8 | 14.5 % | 14.6 % | 0.33 | 1.17 | 0.9 % | 2.6 |
 | brouter_trekking | 99 % | 1.09 | 15.9 | 10.1 % | 8.6 % | 0.35 | 1.26 | 2.1 % | 2.6 |
 | brouter_low_traffic | 97 % | 1.11 | 15.8 | 23.3 % | 18.9 % | 0.23 | 0.99 | 1.9 % | 2.1 |
 
-NetworkX has by far the least traffic stress, and pays for it: compared with
-Valhalla, 6.7 points more detour (95 % interval 4.0–9.3), a minute longer, 0.9 more
-turns per km and 0.17 more unsignalled crossings per km. Popularity adds 2.6 points
-of detour (1.4–4.2) with no gain in stress, for slightly fewer rough stretches and
-turns.
+NetworkX has by far the least traffic stress. In the Quiet style it pays for it:
+compared with Valhalla, 6.7 points more detour (95 % interval 4.0–9.3), a minute
+longer, 0.9 more turns per km and 0.17 more unsignalled crossings per km. The
+lighter styles keep most of the gain without that price. Direct is shorter than
+Valhalla (by 7.6 points, 5.8–9.4) and BRouter trekking (6.0, 4.6–7.6) and still has
+less stress (by 10.0 points, 7.0–13.1, and 5.6, 3.6–7.8); Balanced is 2.8 points
+(1.0–4.6) shorter than Valhalla, as long as BRouter trekking (1.2 points shorter,
+−0.3 to 2.8), with 6–10 points less stress than either. Travel times do not differ
+clearly. What they share with Quiet: about 0.1 more unsignalled major-road crossings
+per km than Valhalla and BRouter, and fewer traffic lights. Popularity adds 2.6
+points of detour (1.4–4.2) with no gain in stress, for slightly fewer rough
+stretches and turns.
+
+### How strong should preferences be?
+
+```powershell
+python -m backend.sensitivity --pairs 100
+```
+
+Routes the same pairs at strengths 0–1.5 of the default preferences and with one
+preference at a time switched off, into `data/evaluation/sensitivity.{csv,md}` and
+the chart `stress_vs_detour.svg` (with the other engines from `route_quality.csv`):
+
+| Strength | Detour | Stress | Share of the default's stress reduction | Share of its detour |
+|---|---|---|---|---|
+| 0 (shortest) | 1.00 | 26.9 % | 0 | 0 |
+| 0.25 (Direct) | 1.03 | 4.5 % | 95 % | 16 % |
+| 0.5 (Balanced) | 1.08 | 4.0 % | 97 % | 46 % |
+| 0.75 | 1.12 | 3.9 % | 98 % | 69 % |
+| 1 (Quiet, default) | 1.17 | 3.4 % | 100 % | 100 % |
+| 1.5 | 1.22 | 3.4 % | 100 % | 128 % |
+
+Nearly all of the reduction in stress comes from the first few percent of detour;
+the rest of the default's detour buys a little more car-free riding (37 % → 50 %),
+fewer sidewalks (8 % → 3.5 %) and fewer traffic lights (0.97 → 0.60 per km). On 100
+other pairs (`--seed 3`) Direct gave 92 % of the reduction for 18 % of the detour.
+Quiet stays the default until riders say what they prefer.
+
+Switching one preference off (paired differences from the default):
+
+- **Major-road penalty** matters most: without it stress more than doubles
+  (+4.3 points, 3.1–5.7).
+- **Cycleway, lane and path bonuses** cost 7.6 points of detour for 1.3 points less
+  stress (0.6–2.2) and twice the car-free riding.
+- **Junction costs** cost 6.1 points of detour and halve the traffic lights (1.14 →
+  0.60 per km), but add unsignalled crossings (0.41 → 0.51 per km).
+- **Hills** change nothing at the default weight (identical routes): the uphill
+  factor `1 + g` adds 5 % on a 5 % grade, while the length-weighted mean grade is
+  0.4 %. Ten times the weight saves 1.6 m of climbing per route (0.8–2.4) without a
+  clear detour. With 92 % e-bikes that may be right (see trip patterns).
+- Sidewalk, speed-limit, cobblestone and facility-change costs each move detour or
+  stress by under a point.
 
 Limits: a junction passed while riding on a major road is not counted as a
 crossing (stress covers that riding), which flatters engines using major roads.
