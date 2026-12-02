@@ -30,6 +30,10 @@
           <label for="to-address">Destination address</label>
           <input id="to-address" list="to-suggestions" autocomplete="off" placeholder="e.g. Ülikooli 18" />
           <datalist id="to-suggestions"></datalist>
+          <label class="check">
+            <input id="smart-bike" type="checkbox" checked />
+            Ride a Smart Bike: walk to a station with a bike and on from one with room
+          </label>
         </div>
         <label>Router</label>
         <div class="mode-switch" role="group" aria-label="Routing backend">
@@ -37,8 +41,17 @@
           <button class="mode backend" data-backend="valhalla" type="button">Valhalla</button>
           <button class="mode backend" data-backend="brouter" type="button">BRouter</button>
         </div>
+        <div id="style-inputs">
+          <label>Route style</label>
+          <div class="mode-switch" role="group" aria-label="Route style">
+            <button class="mode style" data-style="direct" type="button" title="About 3 % longer than the shortest route">Direct</button>
+            <button class="mode style" data-style="balanced" type="button" title="About 8 % longer than the shortest route">Balanced</button>
+            <button class="mode style active" data-style="quiet" type="button" title="About 17 % longer than the shortest route, least traffic">Quiet</button>
+          </div>
+        </div>
         <button id="route">Plan route</button>
         <p id="status" role="status"></p>
+        <ol id="directions" aria-label="Directions" hidden></ol>
         <a class="page-link" href="./coverage.html">GPS traces vs OSM map →</a>
       </section>
     </main>
