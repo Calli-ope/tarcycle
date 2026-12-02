@@ -3,9 +3,12 @@
 Bicycle-routing prototype for Tartu. It routes between bike-rack stations
 (`Rattaparklad.csv`), addresses, map clicks or typed coordinates
 (`58.38, 26.72`) with its own OSMnx/NetworkX cost model, or with local Valhalla
-or BRouter servers for comparison, and lists turn-by-turn directions. Frontend:
-MapLibre GL JS; markers can be dragged to re-plan. Addresses are looked up with
-Nominatim (cached) and autocompleted with Photon.
+or BRouter servers for comparison, and lists turn-by-turn directions. Between
+addresses it plans a Smart Bike trip by default: walk to a station that has a
+bike now, ride, and walk on from a station with room (see "Smart Bike trips").
+The route style (Direct, Balanced, Quiet) sets how strongly our cost model
+avoids traffic. Frontend: MapLibre GL JS; markers can be dragged to re-plan.
+Addresses are looked up with Nominatim (cached) and autocompleted with Photon.
 
 ## Run
 
@@ -100,6 +103,39 @@ left turn. Routes also report the number of `traffic_lights`.
 Keep factors non-negative (Dijkstra requires it) and within about one order of
 magnitude of 1.0: with a cycleway factor of 0.05 the router zigzagged onto
 every short cycleway fragment up to the detour limit.
+
+**Route styles** (`ROUTE_STYLES` in `backend/models.py`, `style` in the API):
+`RoutingPreferences.at_strength(s)` raises every factor above to the power `s`
+and multiplies every junction cost, the uphill and the popularity weight by
+`s`, so 0 is the shortest route and 1 the defaults. Direct is 0.25, Balanced
+0.5, Quiet (default) 1. Styles share one router: `NetworkXRouter.with_preferences`
+reprices the edges in a few seconds instead of building a router (~15 s).
+Valhalla and BRouter keep their own profiles.
+
+## Smart Bike trips
+
+`/api/trip` (address mode, "Ride a Smart Bike" ticked) plans door to door:
+
+1. **Stations** (`backend/trip.py`): of the three stations nearest the start
+   that have a bike, and the three nearest the destination that take one
+   (free dock or room in the station area), within 1.5 km, the pair with the
+   quickest estimated trip: walking at 4.5 km/h and riding at the router's
+   speed over 1.3× the straight-line distances, plus 1 minute to unlock and
+   return. A return station with 2 bikes or fewer counts as 2 minutes quicker
+   (`LOW_STOCK_BIKES`, `LOW_STOCK_BONUS_S`), so riders refill nearly empty
+   stations when it costs them little; with live data on 2 Dec 2026 it changed
+   the return station in 48 of 487 random trips. It never makes riding win over
+   walking. If walking the whole way is quicker, it says so and routes a walk.
+2. **Legs**: the walks are the shortest way on the router's graph (footways
+   included; one-way streets are still one-way, a limitation), the ride uses
+   the chosen engine and style, with its alternative.
+3. **Availability** (`backend/availability.py`): live bikes and free docks from
+   the official station API (`api.ratas.tartu.ee`, the same API the poller on
+   branch `poller` records), fetched at most once a minute, matched to our
+   stations by name, else the nearest within 100 m (109 of 110 match). If the
+   API is down, stations count as usable and the page says availability is
+   unknown. `/api/availability` lists it per station id. Forecast availability
+   at the time of arrival (prediction branch) would plug in here.
 
 ## Evaluating route quality
 

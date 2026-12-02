@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import heapq
 import math
 import re
@@ -30,6 +31,7 @@ SIDEWALK_SPEED_KMH = 12.0
 PATH_SPEED_SHARE = 0.85
 ROUGH_SPEED_SHARE = 0.7
 HILL_SLOWDOWN = 3.0
+SIGNAL_DELAY_S = 20.0
 CROSSING_DELAY_S = 8.0
 LEFT_TURN_DELAY_S = 5.0
 ROADSIDE_DISTANCE_M = 25.0
@@ -181,6 +183,7 @@ class NetworkXRouter:
     ) -> None:
         self.graph = graph
         self.preferences = preferences or RoutingPreferences()
+        self.gps_ways = gps_ways
         self.edges: list[Edge] = list(graph.edges(keys=True))
         self.lines = {
             edge: edge_line(graph, edge[0], edge[1], graph.edges[edge])
@@ -232,24 +235,8 @@ class NetworkXRouter:
             if _has_any(highway[edge], NOT_ROADS) and not self._way_name(edge)
         ]
         self.alongside = self._alongside(unnamed_ways, named_roads)
-        self.cost = {
-            edge: edge_cost(
-                graph.edges[edge],
-                self.preferences,
-                self.facility[edge],
-                edge in self.sidewalks,
-                edge_gps_trips(graph.edges[edge], gps_ways) if gps_ways else None,
-            )
-            for edge in self.edges
-        }
-        self.seconds = {
-            edge: self.length[edge]
-            / edge_speed(
-                graph.edges[edge],
-                self.preferences,
-                self.facility[edge],
-                edge in self.sidewalks,
-            )
+        self.trips = {
+            edge: edge_gps_trips(graph.edges[edge], gps_ways) if gps_ways else None
             for edge in self.edges
         }
         # Junctions: traffic lights, nodes on major roads, and turn directions.
@@ -273,17 +260,47 @@ class NetworkXRouter:
         self.successors = {
             node: list(graph.out_edges(node, keys=True)) for node in graph
         }
-        # A* lower bound: straight-line metres times the cheapest cost per metre
-        # (slightly reduced, as positions use a flat-earth approximation).
         self.position = {
             node: (data["x"] * self.x_scale * 111_320, data["y"] * 111_320)
             for node, data in graph.nodes(data=True)
+        }
+        self._price()
+
+    def _price(self) -> None:
+        """What depends on the preferences: edge costs, riding times and the A*
+        lower bound (straight-line metres times the cheapest cost per metre,
+        slightly reduced, as positions use a flat-earth approximation)."""
+
+        graph, preferences = self.graph, self.preferences
+        self.cost = {
+            edge: edge_cost(
+                graph.edges[edge],
+                preferences,
+                self.facility[edge],
+                edge in self.sidewalks,
+                self.trips[edge],
+            )
+            for edge in self.edges
+        }
+        self.seconds = {
+            edge: self.length[edge]
+            / edge_speed(graph.edges[edge], preferences, self.facility[edge], edge in self.sidewalks)
+            for edge in self.edges
         }
         self.minimum_factor = 0.98 * min(
             self.cost[edge] / self.length[edge]
             for edge in self.edges
             if self.length[edge] > 0
         )
+
+    def with_preferences(self, preferences: RoutingPreferences) -> "NetworkXRouter":
+        """The same network priced with other preferences, sharing everything
+        else (a few seconds instead of building a router)."""
+
+        router = copy.copy(self)
+        router.preferences = preferences
+        router._price()
+        return router
 
     def _scaled(self, geometry):
         return shapely.transform(geometry, lambda coords: coords * [self.x_scale, 1])
@@ -378,8 +395,9 @@ class NetworkXRouter:
 
         node, preferences = edge[0], self.preferences
         if node in self.signals:
-            delay = preferences.signal_delay_s
-            return delay * preferences.cycling_speed_kmh / 3.6, delay
+            # The cost follows the route style; the wait does not.
+            cost = preferences.signal_delay_s * preferences.cycling_speed_kmh / 3.6
+            return cost, SIGNAL_DELAY_S
         if node not in self.major_nodes:
             return 0.0, 0.0
         cost = delay = 0.0
@@ -551,8 +569,10 @@ class NetworkXRouter:
         start_lon: float,
         end_lat: float,
         end_lon: float,
+        alternatives: bool = True,
     ) -> dict[str, Any]:
-        """Best route first, then a clearly different alternative if one exists."""
+        """Best route first, then a clearly different alternative if one exists
+        (unless `alternatives` is false)."""
 
         starts = self._snap(start_lat, start_lon)
         ends = self._snap(end_lat, end_lon)
@@ -600,15 +620,16 @@ class NetworkXRouter:
                     low = middle
         routes = [best]
         # Alternative: the cheapest route once the best one's edges cost more.
-        used = frozenset(best[0])
-        alternative = preferred(surcharge, used)
-        shared = sum(self.length[edge] for edge in alternative[0] if edge in used)
-        alternative_length = total_length(alternative)
-        if (
-            alternative_length <= maximum_length
-            and shared <= MAXIMUM_SHARED_SHARE * alternative_length
-        ):
-            routes.append(alternative)
+        if alternatives:
+            used = frozenset(best[0])
+            alternative = preferred(surcharge, used)
+            shared = sum(self.length[edge] for edge in alternative[0] if edge in used)
+            alternative_length = total_length(alternative)
+            if (
+                alternative_length <= maximum_length
+                and shared <= MAXIMUM_SHARED_SHARE * alternative_length
+            ):
+                routes.append(alternative)
 
         def feature(result) -> dict[str, Any]:
             route, start, end = result
