@@ -119,9 +119,20 @@ def test_report_ranks_the_engine_closer_to_the_riders(scorer):
     engines = {
         "networkx": FixedEngine([[LON, LAT], [LON + 0.04, LAT]]),
         "networkx_no_gps": FixedEngine([[LON, LAT + 0.02], [LON + 0.04, LAT + 0.02]]),
+        # Out to the side at 45 degrees and back: sqrt(2) times the straight line.
+        "shortest": FixedEngine([[LON, LAT], [LON + 0.02, LAT + 0.0105], [LON + 0.04, LAT]]),
     }
     table = compare_with_tracks(tracks, engines, scorer)
-    assert set(table.columns) == {"pair", "engine", "overlap"}
+    assert set(table.columns) == {
+        "pair", "engine", "overlap", "length_m", "share_lts_3plus", "share_major_corridor"
+    }
+    # No coordinates, one rider row per trip.
+    assert (table["engine"] == "rider").sum() == 25
     summary = report(table)
     assert "25 held-out trips" in summary
     assert "+1.000 [+1.000, +1.000]" in summary
+    assert "Riders and routes on the same 25 trips" in summary
+    riders = summary.split("Riders and routes")[1]
+    rider_row = next(line for line in riders.splitlines() if line.startswith("| rider"))
+    # The rider rode the straight line, 1 / sqrt(2) of the "shortest" route.
+    assert float(rider_row.split("|")[2]) == pytest.approx(0.707, abs=0.002)

@@ -240,18 +240,62 @@ aggregates are written. Over 1,000 trips from September and November 2025:
 | Engine | Mean overlap | Difference from `networkx_no_gps` (95 % interval) |
 |---|---|---|
 | networkx | 0.483 | +0.023 (+0.015 to +0.030) |
+| networkx_balanced | 0.516 | +0.056 (+0.044 to +0.068) |
+| networkx_direct | 0.546 | +0.085 (+0.069 to +0.101) |
 | networkx_no_gps | 0.460 | |
 | shortest | 0.537 | +0.077 (+0.054 to +0.100) |
 | valhalla | 0.471 | +0.010 (-0.009 to +0.030) |
 | brouter_trekking | 0.510 | +0.049 (+0.031 to +0.068) |
 | brouter_low_traffic | 0.449 | -0.012 (-0.031 to +0.008) |
 
-For scale, two riders making the same trip overlap 0.62 on average. Popularity stays
-on: it brings routes a little closer to real trips at the price of about 100 m on a
-typical route, with no change in travel time. `popularity_weight = 0` turns it off.
-Overlap is evidence rather than the goal: riders also follow habit, 92 % of the fleet
-is e-bikes, and at 20 m it cannot tell a road from a track beside it, which favours
-`shortest`.
+Popularity stays on: it brings routes a little closer to real trips at the price of
+about 100 m on a typical route, with no change in travel time. `popularity_weight = 0`
+turns it off. Overlap is evidence rather than the goal: riders also follow habit,
+92 % of the fleet is e-bikes, and at 20 m it cannot tell a road from a track beside
+it, which favours `shortest`. Direct matches riders at least as well as `shortest`
+(0.546 vs 0.537, intervals overlapping) with a tenth of its stress.
+
+The same run compares riders with the routes on the same trips (`gps_overlap.md`):
+
+| | Median detour | Within 1.2× | Near a major road (25 m) | Stress 3–4 |
+|---|---|---|---|---|
+| rider | 1.04 | 92 % | 51 % | 8.9 % |
+| networkx (Quiet) | 1.11 | 77 % | 34 % | 2.0 % |
+| networkx_balanced | 1.05 | 97 % | 37 % | 2.4 % |
+| networkx_direct | 1.02 | 100 % | 41 % | 2.5 % |
+| shortest | 1.00 | 100 % | 51 % | 23.5 % |
+| valhalla | 1.10 | 78 % | 49 % | 16.3 % |
+| brouter_trekking | 1.07 | 90 % | 51 % | 10.8 % |
+
+Riders detour about as much as Balanced, and stay as close to major roads as the
+shortest route does: they take the direct corridor, mostly on the cycle tracks beside
+the roads (their stress is a third of `shortest`'s). Their detour is underestimated
+(GPS points every ~10 s cut corners) and their stress is uncertain (a point on a
+track beside a road can match the road). The 1.6× track filter leaves out 11 % of
+trips; with it raised to 2.5× (`--max-track-detour 2.5 --out ...`; checked once on
+1,200 trips, not committed) popularity still gained +0.024 overlap and `shortest`
+still matched riders better than Quiet (0.505 vs 0.448).
+
+## Trip patterns
+
+```powershell
+python -m backend.trip_patterns
+```
+
+Aggregates from the 2025 trip export (cleaned as on branch `prediction`; its times
+are UTC+2 all year) into `data/evaluation/trip_patterns.md`:
+
+- **Seasons and hours**: September has 22× February's trips (103k vs 4.7k); working
+  days peak at 16–17 h, with a smaller 8 h peak.
+- **E-bikes flatten the city**: between stations more than 15 m apart in height,
+  33 % of regular-bike trips go uphill, 49 % of e-bike trips. Uphill, regular bikes
+  slow from 13.3 to 10.5 km/h, e-bikes only from 15.2 to 14.5.
+- **Tidal flow**: stations gaining bikes in the morning lose them in the afternoon
+  (correlation −0.74 across stations; W. Ostwaldi +5.0 and −4.9 bikes per working
+  day, by trip start time).
+- **Concentration**: the busiest 53 km (6 %) of ridden ways carry half of the
+  trip-kilometres; cycle infrastructure is 16 % of the ridden length and 52 % of the
+  trip-kilometres.
 
 ## GPS traces vs OSM
 

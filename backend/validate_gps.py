@@ -3,8 +3,10 @@
     python -m backend.validate_gps --months 202509 202511
 
 Builds the popularity layer without those months (once, ~15 min), then routes a
-sample of their trips with every engine and measures the overlap with each track.
-Needs the raw GPS data in `data/raw/`. Only aggregates over many trips are written.
+sample of their trips with every engine and measures the overlap with each track,
+and how riders and routes compare in detour, traffic stress and closeness to
+major roads. Needs the raw GPS data in `data/raw/`. Only aggregates over many
+trips are written.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ from typing import Iterable, Iterator
 import networkx as nx
 import numpy as np
 import pandas as pd
+import shapely
 from pyproj import Transformer
 from shapely.geometry import LineString
 
@@ -45,6 +48,11 @@ OVERLAP_M = 20.0
 MINIMUM_TRIP_M = 1000.0
 MAXIMUM_TRIP_M = 6000.0
 MAXIMUM_TRACK_DETOUR = 1.6
+# GPS puts a rider on a road or on the track beside it at random, so closeness
+# to a major road (its corridor) is compared rather than which of the two.
+CORRIDOR_M = 25.0
+# Riders' detours are compared with this share of routes within it.
+DETOUR_LIMIT = 1.2
 
 _TO_METRES = Transformer.from_crs("EPSG:4326", METRIC_CRS, always_xy=True)
 _TO_LONLAT = Transformer.from_crs(METRIC_CRS, "EPSG:4326", always_xy=True)
@@ -68,11 +76,11 @@ def clean_track(
     return np.column_stack([x[kept], y[kept]]) if len(kept) >= 2 else None
 
 
-def is_directed_trip(track: np.ndarray) -> bool:
+def is_directed_trip(track: np.ndarray, maximum_detour: float = MAXIMUM_TRACK_DETOUR) -> bool:
     straight = float(np.hypot(*(track[-1] - track[0])))
     return (
         MINIMUM_TRIP_M <= straight <= MAXIMUM_TRIP_M
-        and LineString(track).length <= MAXIMUM_TRACK_DETOUR * straight
+        and LineString(track).length <= maximum_detour * straight
     )
 
 
@@ -80,6 +88,7 @@ def iter_tracks(
     files: Iterable[Path],
     settings: CoverageSettings,
     valid_routes: np.ndarray | None = None,
+    maximum_detour: float = MAXIMUM_TRACK_DETOUR,
 ) -> Iterator[np.ndarray]:
     for path in files:
         print(f"  {path.name}", flush=True)
@@ -89,7 +98,7 @@ def iter_tracks(
             for _, trip in frame.sort_values("seconds", kind="stable").groupby("RouteCode"):
                 x, y = _TO_METRES.transform(trip["Longitude"].to_numpy(), trip["Latitude"].to_numpy())
                 track = clean_track(x, y, trip["seconds"].to_numpy(), settings)
-                if track is not None and is_directed_trip(track):
+                if track is not None and is_directed_trip(track, maximum_detour):
                     yield track
 
 
@@ -116,45 +125,106 @@ def track_overlap(scorer: Scorer, route, track) -> float:
     return 2 * route_on_track * track_on_route / total if total else 0.0
 
 
+def measures(scorer: Scorer, coordinates) -> dict[str, float]:
+    """Length, share at traffic stress 3-4, and share within CORRIDOR_M of a major road."""
+
+    samples = scorer._samples(scorer._metric(LineString(coordinates)))
+    score = scorer.score(coordinates)
+    return {
+        "length_m": score["length_m"],
+        "share_lts_3plus": score["share_lts_3plus"],
+        "share_major_corridor": float(
+            shapely.dwithin(samples, scorer.major_roads, CORRIDOR_M).mean()
+        ),
+    }
+
+
 def compare_with_tracks(tracks: Iterable[np.ndarray], engines: dict, scorer: Scorer) -> pd.DataFrame:
-    """One row per trip and engine; holds no coordinates."""
+    """One row per trip and engine, plus one for the rider; holds no coordinates."""
 
     rows = []
     for number, track in enumerate(tracks):
         longitude, latitude = _TO_LONLAT.transform(track[:, 0], track[:, 1])
         coordinates = np.column_stack([longitude, latitude]).tolist()
         points = (latitude[0], longitude[0], latitude[-1], longitude[-1])
+        rows.append({"pair": number, "engine": "rider", **measures(scorer, coordinates)})
         for name, engine in engines.items():
             try:
                 route = engine.route_geojson(*points)["features"][0]["geometry"]["coordinates"]
             except (ValhallaUnavailable, BRouterUnavailable, nx.NetworkXNoPath):
                 continue
             rows.append(
-                {"pair": number, "engine": name, "overlap": track_overlap(scorer, route, coordinates)}
+                {
+                    "pair": number,
+                    "engine": name,
+                    "overlap": track_overlap(scorer, route, coordinates),
+                    **measures(scorer, route),
+                }
             )
     return pd.DataFrame(rows)
 
 
-def report(table: pd.DataFrame, reference: str = "networkx_no_gps") -> str:
+def riders_and_routes(table: pd.DataFrame) -> pd.DataFrame:
+    """Riders next to every engine on the same trips; detour is against the
+    shortest route between the trip's ends."""
+
+    shortest = table[table["engine"] == "shortest"].set_index("pair")["length_m"]
+    detour = table["length_m"] / table["pair"].map(shortest)
+    groups = table.assign(detour=detour).groupby("engine", sort=False)
+    return pd.DataFrame(
+        {
+            "median detour": groups["detour"].median(),
+            f"within {DETOUR_LIMIT:g}x": groups["detour"].apply(lambda d: (d <= DETOUR_LIMIT).mean()),
+            "near major road": groups["share_major_corridor"].mean(),
+            "stress 3-4": groups["share_lts_3plus"].mean(),
+        }
+    )
+
+
+def report(
+    table: pd.DataFrame,
+    reference: str = "networkx_no_gps",
+    maximum_detour: float = MAXIMUM_TRACK_DETOUR,
+) -> str:
     """Compares only trips every engine could route."""
 
     engines = table["engine"].nunique()
     table = table[table.groupby("pair")["engine"].transform("nunique") == engines]
-    groups = table.groupby("engine", sort=False)["overlap"]
+    routed = table[table["engine"] != "rider"]
+    groups = routed.groupby("engine", sort=False)["overlap"]
     overall = pd.DataFrame({"mean overlap": groups.mean(), "median overlap": groups.median()})
     overall[f"difference from {reference}"] = pd.Series(
-        paired_differences(table, reference, "overlap")
+        paired_differences(routed, reference, "overlap")
     )
-    return (
-        f"## Overlap with {table['pair'].nunique()} held-out trips\n\n"
+    trips = table["pair"].nunique()
+    summary = (
+        f"## Overlap with {trips} held-out trips\n\n"
+        f"Trips {MINIMUM_TRIP_M / 1000:g}-{MAXIMUM_TRIP_M / 1000:g} km apart whose track is at most "
+        f"{maximum_detour:g}x the straight line.\n\n"
         f"{_markdown(overall.fillna('-'))}\n"
     )
+    if "shortest" in set(table["engine"]) and "length_m" in table:
+        summary += (
+            f"\n## Riders and routes on the same {trips} trips\n\n"
+            f"Detour against the shortest route; near major road: share within "
+            f"{CORRIDOR_M:g} m of one; stress: share at traffic stress 3-4 (GPS tracks "
+            f"matched to the nearest way, so a rider on a track beside a road can count "
+            f"as on the road).\n\n{_markdown(riders_and_routes(table))}\n"
+        )
+    return summary
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--months", nargs="+", required=True, help="held-out months, e.g. 202509")
     parser.add_argument("--trips", type=int, default=1000)
+    parser.add_argument(
+        "--max-track-detour",
+        type=float,
+        default=MAXIMUM_TRACK_DETOUR,
+        help="leave out tracks longer than this times the straight line (loops and errands)",
+    )
+    parser.add_argument("--out", type=Path, default=REPORT_FILE)
     args = parser.parse_args()
 
     settings = CoverageSettings()
@@ -175,14 +245,17 @@ def main() -> None:
         raise FileNotFoundError(f"No locations_*.csv files for {months} in {DEFAULT_LOCATIONS_DIR}")
     valid_routes = valid_route_codes(routes_file, settings.min_trip_minutes) if routes_file else None
     print(f"Sampling {args.trips} trips...")
-    tracks = sample_tracks(iter_tracks(files, settings, valid_routes), args.trips, SAMPLE_SEED)
+    tracks = sample_tracks(
+        iter_tracks(files, settings, valid_routes, args.max_track_detour), args.trips, SAMPLE_SEED
+    )
     engines = comparison_engines(load_graph(), load_gps_ways(layer / "gps_ways.geojson"))
     print(f"Routing {len(tracks)} trips...")
-    summary = report(compare_with_tracks(tracks, engines, Scorer(engines["networkx"])))
-    REPORT_FILE.parent.mkdir(parents=True, exist_ok=True)
-    REPORT_FILE.write_text(summary, encoding="utf-8")
+    table = compare_with_tracks(tracks, engines, Scorer(engines["networkx"]))
+    summary = report(table, maximum_detour=args.max_track_detour)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(summary, encoding="utf-8")
     print(summary)
-    print(f"Written to {REPORT_FILE}")
+    print(f"Written to {args.out}")
 
 
 if __name__ == "__main__":
