@@ -180,6 +180,12 @@ per km than Valhalla and BRouter, and fewer traffic lights. Popularity adds 2.6
 points of detour (1.4–4.2) with no gain in stress, for slightly fewer rough
 stretches and turns.
 
+- 99.4% of ridden distance is within 15 m of a router-graph way (94.9%
+  before footways were added to the graph), 0.5% where OSM has no way.
+- Ridden ways missing from the router graph: 6.9 km (162 km before
+  footways), mostly `service` roads (5.3 km), plus steps and footways with
+  `bicycle=no`.
+
 ### How strong should preferences be?
 
 ```powershell
