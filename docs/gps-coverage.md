@@ -77,13 +77,22 @@ cells), so layers can be rebuilt without the raw data in ~15 s.
 - Joining `gps_ways.geojson` onto the router's graph with `edge_gps_trips`:
   90.5% of its edges get a trip count. Ways flagged `in_bike_graph` but
   absent from it (12.7%) are mostly outside Tartu's boundary (our area has a
-  500 m buffer, the router's has none) and carry 2.7% of trips.
+  500 m buffer, the router's then had none) and carried 2.7% of trips. This
+  predates the router graph growing to cover all stations (2026-11).
+- Intermediate snapshot after joining footways by way id without rerunning
+  the pipeline: 141.5 of the 162 km of gaps were in the graph, covering 94%
+  of gap trip-km; of the real gaps (`separate` + `partly`), 57 of 71 km.
+  Still missing were 20 km, mostly `service` (8 km), footways outside Tartu or
+  with `bicycle=no` (10.7 km), and steps. `summary.json` still described the
+  old graph; the attempted refresh failed while Overpass was overloaded.
 - After footways joined the router graph (rerun with `--refresh-osm
   --from-cache`, 27 Oct): 99.4% of ridden distance within 15 m of a router
   way (94.9% before, same measure). Missing ridden ways: 6.9 km, 186 ways:
   `service` 5.3 km, footway 0.6 km (`bicycle=no` or outside Tartu), steps
   0.6 km. Gap groups: `separate` 2.2 km, `partly` 1.4 km, `alongside` 3.4 km.
-  The 162 km figures above describe the old graph.
+  This rerun supersedes the intermediate figures above, but predates the
+  router graph growing to cover all stations (2026-11); rerun the pipeline
+  with `--from-cache --refresh-osm` to update the coverage data.
 
 ## History of decisions
 
