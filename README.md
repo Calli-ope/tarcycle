@@ -341,3 +341,17 @@ footways), 0.6 % where OSM has no way. Ridden ways missing from the graph:
 162 km, of which 71 km are real gaps (`separate` + `partly`) and 91 km
 sidewalks alongside router ways. Counts are Smart Bike trips only. Check
 candidates on the ground before editing OSM, and never upload the traces.
+
+## Demand prediction
+
+Hourly pickups and returns per station, forecast 1–24 h ahead with LightGBM and
+compared against simple baselines. Needs the private trip export. Method,
+commands and results: [docs/prediction.md](docs/prediction.md).
+
+```bash
+python -m pip install -r requirements-prediction.txt
+python -m prediction.trips --routes ../Routes/routes_2025.csv
+python -m prediction.demand
+python -m prediction.weather
+python -m prediction.evaluate
+```
