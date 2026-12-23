@@ -222,7 +222,8 @@ Switching one preference off (paired differences from the default):
 - **Hills** change nothing at the default weight (identical routes): the uphill
   factor `1 + g` adds 5 % on a 5 % grade, while the length-weighted mean grade is
   0.4 %. Ten times the weight saves 1.6 m of climbing per route (0.8–2.4) without a
-  clear detour. With 92 % e-bikes that may be right (see trip patterns).
+  clear detour. With 92 % of trips between two different stations on e-bikes,
+  that may be right (see trip patterns).
 - Sidewalk, speed-limit, cobblestone and facility-change costs each move detour or
   stress by under a point.
 
@@ -257,9 +258,10 @@ aggregates are written. Over 1,000 trips from September and November 2025:
 Popularity stays on: it brings routes a little closer to real trips at the price of
 about 100 m on a typical route, with no change in travel time. `popularity_weight = 0`
 turns it off. Overlap is evidence rather than the goal: riders also follow habit,
-92 % of the fleet is e-bikes, and at 20 m it cannot tell a road from a track beside
-it, which favours `shortest`. Direct matches riders at least as well as `shortest`
-(0.546 vs 0.537, intervals overlapping) with a tenth of its stress.
+92 % of trips between two different stations are on e-bikes, and at 20 m it cannot
+tell a road from a track beside it, which favours `shortest`. Direct matches riders
+at least as well as `shortest` (0.546 vs 0.537, intervals overlapping) with a tenth
+of its stress.
 
 The same run compares riders with the routes on the same trips (`gps_overlap.md`):
 
@@ -335,7 +337,9 @@ factor: `p` grows logarithmically from 0 at 10 trips to 1 at 5,000, and
 `BIKE_FILTER`; if the filter changes, update `in_router_network()` and run
 `--from-cache --refresh-osm`.
 
-**Results (2025)**: 660,556 trips (first part of October missing). 94.8 % of
+**Results (2025)**: GPS tracks of the trips kept by the `--routes` filter
+(660,556 of the 746,814 trip records in `routes_2025.csv`; the GPS files miss
+the first part of October, so those trips have no track). 94.8 % of
 ridden distance is on router-graph ways, 4.6 % on other OSM ways (mostly
 footways), 0.6 % where OSM has no way. Ridden ways missing from the graph:
 162 km, of which 71 km are real gaps (`separate` + `partly`) and 91 km
